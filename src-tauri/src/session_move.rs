@@ -2,9 +2,11 @@
 //! that VS Code and the Copilot CLI list them there too, and moves them back on unmerge.
 //!
 //! A Copilot CLI session is moved by rewriting `cwd`, `git_root` and `repository` in its
-//! `workspace.yaml`, and the working directories that VS Code's agent host caches for it in
-//! `agent-host.db`. VS Code local chats are moved between workspace storages by
-//! [`crate::vscode_chat::move_chat`].
+//! `workspace.yaml`, and the working directories that VS Code's agent host keeps for it. The
+//! agent host knows the session under its own VS Code session ID: it stores the folders in the
+//! metadata of that session's `agentSessionData/<id>/session.db`, from which it rebuilds the
+//! session list in `agent-host.db`, so both are updated. VS Code local chats are moved between
+//! workspace storages by [`crate::vscode_chat::move_chat`].
 
 use crate::vscode_chat::file_uri_to_path;
 use crate::{last_segment, normalize_path, path_within};
@@ -12,6 +14,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -24,13 +27,36 @@ pub struct CliFolder {
     pub repository: Option<String>,
 }
 
+/// A VS Code agent session that runs a Copilot CLI session.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AgentSession {
+    /// VS Code's session ID, which differs from the Copilot CLI session ID.
+    pub id: String,
+    /// Its `agentSessionData/<id>/session.db`.
+    pub db: PathBuf,
+}
+
 /// A session's `agent-host.db` fields before it was moved.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AgentHostSnapshot {
     pub db: PathBuf,
+    /// VS Code session ID of the row; the Copilot CLI session ID when not set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+    /// `session.db` of that VS Code session, whose catalog receipt follows the row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_db: Option<PathBuf>,
     pub working_directories: Value,
     pub project: Value,
     pub github_data: Value,
+}
+
+/// The `session.db` metadata of a VS Code agent session before it was moved.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SessionDbSnapshot {
+    pub db: PathBuf,
+    /// Previous values of the changed metadata keys.
+    pub metadata: BTreeMap<String, String>,
 }
 
 /// What was changed to move one session, so that it can be moved back.
@@ -43,6 +69,8 @@ pub enum MovedSession {
         after: CliFolder,
         #[serde(default)]
         agent_host: Vec<AgentHostSnapshot>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        session_dbs: Vec<SessionDbSnapshot>,
     },
     VscodeChat {
         id: String,
@@ -106,10 +134,12 @@ impl MoveError {
 const AGENT_HOST_DB: &str = "User/globalStorage/agent-host.db";
 
 /// Moves the Copilot CLI session in `dir` from `old_root` to `new_root`, keeping its sub
-/// folder when that exists below `new_root`.
+/// folder when that exists below `new_root`. `agent_sessions` are the VS Code agent sessions
+/// that run it.
 pub fn move_cli_session(
     dir: &Path,
     config_dirs: &[PathBuf],
+    agent_sessions: &[AgentSession],
     old_root: &str,
     new_root: &str,
     repository: Option<&str>,
@@ -132,14 +162,33 @@ pub fn move_cli_session(
         repository: repository.map(str::to_owned),
     };
     write_file(&path, &set_cli_folder(&text, &after))?;
-    match move_agent_host(config_dirs, &id, old_root, new_root) {
+
+    let mut session_dbs = Vec::new();
+    let mut result = Ok(Vec::new());
+    for session in agent_sessions {
+        match move_session_db(&session.db, old_root, new_root) {
+            Ok(snapshot) => session_dbs.extend(snapshot),
+            Err(err) => {
+                result = Err(err);
+                break;
+            }
+        }
+    }
+    if result.is_ok() {
+        result = move_agent_host(config_dirs, &id, agent_sessions, old_root, new_root);
+    }
+    match result {
         Ok(agent_host) => Ok(MovedSession::Cli {
             id,
             before,
             after,
             agent_host,
+            session_dbs,
         }),
         Err(err) => {
+            for snapshot in &session_dbs {
+                let _ = restore_session_db(snapshot);
+            }
             let _ = write_file(&path, &text);
             Err(err)
         }
@@ -152,6 +201,7 @@ pub fn restore_cli_session(
     before: &CliFolder,
     after: &CliFolder,
     agent_host: &[AgentHostSnapshot],
+    session_dbs: &[SessionDbSnapshot],
 ) -> Result<(), MoveError> {
     let path = dir.join("workspace.yaml");
     let Ok(text) = fs::read_to_string(&path) else {
@@ -163,11 +213,18 @@ pub fn restore_cli_session(
         ));
     }
     write_file(&path, &set_cli_folder(&text, before)).map_err(MoveError::Blocked)?;
-    for snapshot in agent_host {
-        if let Err(err) = restore_agent_host(snapshot, &session_id(dir).unwrap_or_default()) {
-            let _ = write_file(&path, &text);
-            return Err(MoveError::Blocked(err));
-        }
+    let id = session_id(dir).unwrap_or_default();
+    let restored = session_dbs
+        .iter()
+        .try_for_each(restore_session_db)
+        .and_then(|()| {
+            agent_host
+                .iter()
+                .try_for_each(|snapshot| restore_agent_host(snapshot, &id))
+        });
+    if let Err(err) = restored {
+        let _ = write_file(&path, &text);
+        return Err(MoveError::Blocked(err));
     }
     Ok(())
 }
@@ -369,20 +426,27 @@ fn move_payload(data: &mut Value, old_root: &str, new_root: &str) -> bool {
         .and_then(|meta| meta.get_mut("githubData"))
         .and_then(Value::as_object_mut)
     {
-        let before = github.len();
-        github.retain(|uri, _| {
-            file_uri_to_path(uri).is_none_or(|path| {
-                path_within(&normalize_path(&path), &normalize_path(old_root)).is_none()
-            })
-        });
-        changed |= github.len() != before;
+        changed |= drop_folder_keys(github, old_root);
     }
     changed
 }
 
-fn snapshot(db: &Path, data: &Value) -> AgentHostSnapshot {
+/// Removes the entries keyed by URIs of folders in `old_root`. Returns whether any were.
+fn drop_folder_keys(map: &mut serde_json::Map<String, Value>, old_root: &str) -> bool {
+    let before = map.len();
+    map.retain(|uri, _| {
+        file_uri_to_path(uri).is_none_or(|path| {
+            path_within(&normalize_path(&path), &normalize_path(old_root)).is_none()
+        })
+    });
+    map.len() != before
+}
+
+fn snapshot(db: &Path, session: &Candidate, data: &Value) -> AgentHostSnapshot {
     AgentHostSnapshot {
         db: db.to_path_buf(),
+        session: session.vscode_id.clone(),
+        session_db: session.db.clone(),
         working_directories: data["workingDirectories"].clone(),
         project: data["project"].clone(),
         github_data: data["_meta"]["githubData"].clone(),
@@ -412,35 +476,73 @@ fn apply_snapshot(data: &mut Value, snapshot: &AgentHostSnapshot) {
     }
 }
 
+/// An `agent-host.db` row that may hold the moved session.
+struct Candidate {
+    /// VS Code session ID of the row; the Copilot CLI session ID when not set.
+    vscode_id: Option<String>,
+    /// `session.db` of that VS Code session.
+    db: Option<PathBuf>,
+}
+
+/// The VS Code installation folder of an `agent-host.db` or a `session.db`: both are three
+/// levels below it.
+fn installation(path: &Path) -> Option<&Path> {
+    path.ancestors().nth(3)
+}
+
 /// Moves the session in every VS Code installation's agent host. VS Code lists agent-host
 /// sessions under these cached working directories, not under the `workspace.yaml` folder.
 fn move_agent_host(
     config_dirs: &[PathBuf],
     id: &str,
+    agent_sessions: &[AgentSession],
     old_root: &str,
     new_root: &str,
 ) -> Result<Vec<AgentHostSnapshot>, String> {
-    let mut snapshots = Vec::new();
+    let mut candidates: Vec<Candidate> = agent_sessions
+        .iter()
+        .map(|session| Candidate {
+            vscode_id: Some(session.id.clone()),
+            db: Some(session.db.clone()),
+        })
+        .collect();
+    if !agent_sessions.iter().any(|session| session.id == id) {
+        candidates.push(Candidate {
+            vscode_id: None,
+            db: None,
+        });
+    }
+    let mut snapshots: Vec<AgentHostSnapshot> = Vec::new();
     for db in config_dirs.iter().map(|dir| dir.join(AGENT_HOST_DB)) {
         if !db.is_file() {
             continue;
         }
-        let mut taken = None;
-        let result = update_agent_host(&db, id, |data| {
-            let before = snapshot(&db, data);
-            let changed = move_payload(data, old_root, new_root);
-            if changed {
-                taken = Some(before);
+        for candidate in &candidates {
+            let session_db = candidate
+                .db
+                .as_deref()
+                .filter(|session_db| installation(session_db) == installation(&db));
+            if candidate.db.is_some() && session_db.is_none() {
+                continue;
             }
-            changed
-        });
-        if let Err(err) = result {
-            for snapshot in &snapshots {
-                let _ = restore_agent_host(snapshot, id);
+            let mut taken = None;
+            let row_id = candidate.vscode_id.as_deref().unwrap_or(id);
+            let result = update_agent_host(&db, row_id, session_db, |data| {
+                let before = snapshot(&db, candidate, data);
+                let changed = move_payload(data, old_root, new_root);
+                if changed {
+                    taken = Some(before);
+                }
+                changed
+            });
+            if let Err(err) = result {
+                for snapshot in &snapshots {
+                    let _ = restore_agent_host(snapshot, id);
+                }
+                return Err(err);
             }
-            return Err(err);
+            snapshots.extend(taken);
         }
-        snapshots.extend(taken);
     }
     Ok(snapshots)
 }
@@ -449,50 +551,69 @@ fn restore_agent_host(snapshot: &AgentHostSnapshot, id: &str) -> Result<(), Stri
     if !snapshot.db.is_file() {
         return Ok(());
     }
-    update_agent_host(&snapshot.db, id, |data| {
-        apply_snapshot(data, snapshot);
-        true
-    })
+    let row_id = snapshot.session.as_deref().unwrap_or(id);
+    update_agent_host(
+        &snapshot.db,
+        row_id,
+        snapshot.session_db.as_deref(),
+        |data| {
+            apply_snapshot(data, snapshot);
+            true
+        },
+    )
     .map(|_| ())
 }
 
+fn open_for_update(db: &Path) -> Result<Connection, String> {
+    let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let conn = Connection::open_with_flags(db, flags)
+        .map_err(|err| format!("Unable to update {}: {err}", db.display()))?;
+    conn.busy_timeout(Duration::from_secs(5))
+        .map_err(|err| format!("Unable to update {}: {err}", db.display()))?;
+    Ok(conn)
+}
+
+fn has_table(conn: &Connection, name: &str) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1",
+        [name],
+        |_| Ok(()),
+    )
+    .optional()
+    .map(|found| found.is_some())
+}
+
 /// Edits the payload `data` of agent-host session `id` and stores it with a matching hash.
-/// Returns whether the session exists and `edit` changed it.
+/// The catalog receipt in the session's `session_db` follows the new hash, so that VS Code
+/// sees both in sync. Returns whether the session exists and `edit` changed it.
 fn update_agent_host(
     db: &Path,
     id: &str,
+    session_db: Option<&Path>,
     edit: impl FnOnce(&mut Value) -> bool,
 ) -> Result<bool, String> {
     let fail = |err: rusqlite::Error| format!("Unable to update {}: {err}", db.display());
-    let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    let mut conn = Connection::open_with_flags(db, flags).map_err(fail)?;
-    conn.busy_timeout(Duration::from_secs(5)).map_err(fail)?;
+    let mut conn = open_for_update(db)?;
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(fail)?;
-    let has_table = tx
-        .query_row(
-            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sessions_v2'",
-            [],
-            |_| Ok(()),
-        )
-        .optional()
-        .map_err(fail)?
-        .is_some();
-    if !has_table {
+    if !has_table(&tx, "sessions_v2").map_err(fail)? {
         return Ok(false);
     }
     let uri = format!("copilotcli:/{id}");
-    let payload: Option<String> = tx
+    let row: Option<(String, Option<String>)> = tx
         .query_row(
-            "SELECT payload FROM sessions_v2 WHERE session_uri = ?1 AND payload IS NOT NULL",
+            "SELECT payload, payload_hash FROM sessions_v2 \
+             WHERE session_uri = ?1 AND payload IS NOT NULL",
             [&uri],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()
         .map_err(fail)?;
-    let Some(mut payload) = payload.and_then(|text| serde_json::from_str::<Value>(&text).ok())
-    else {
+    let Some((payload, old_hash)) = row else {
+        return Ok(false);
+    };
+    let Ok(mut payload) = serde_json::from_str::<Value>(&payload) else {
         return Ok(false);
     };
     let Some(data) = payload.get_mut("data").filter(|data| data.is_object()) else {
@@ -512,7 +633,182 @@ fn update_agent_host(
     )
     .map_err(fail)?;
     tx.commit().map_err(fail)?;
+    if let (Some(session_db), Some(old_hash)) = (session_db, old_hash) {
+        // Best effort: when the receipt is out of date, VS Code rebuilds the row from the
+        // session's metadata, which was moved as well.
+        let _ = follow_catalog_receipt(session_db, &old_hash, &hash);
+    }
     Ok(true)
+}
+
+/// Points the acknowledged catalog receipt of a `session.db` from `old_hash` to `new_hash`.
+fn follow_catalog_receipt(db: &Path, old_hash: &str, new_hash: &str) -> Result<(), String> {
+    let fail = |err: rusqlite::Error| format!("Unable to update {}: {err}", db.display());
+    let conn = open_for_update(db)?;
+    if has_table(&conn, "catalog_sync_snapshot").map_err(fail)? {
+        conn.execute(
+            "UPDATE catalog_sync_snapshot SET acknowledged_hash = ?1 \
+             WHERE acknowledged_hash = ?2",
+            (new_hash, old_hash),
+        )
+        .map_err(fail)?;
+    }
+    Ok(())
+}
+
+/// `session.db` metadata keys holding one folder URI.
+const FOLDER_KEYS: &[&str] = &[
+    "copilot.workingDirectory",
+    "copilot.customizationDirectory",
+    "copilot.project.uri",
+];
+/// `session.db` metadata keys holding a JSON array of folder URIs.
+const FOLDER_LIST_KEYS: &[&str] = &[
+    "copilot.workingDirectories",
+    "copilot.sharedCustomizationDirectories",
+    "agentHost.sessionWorkingDirectories",
+];
+const PROJECT_NAME_KEY: &str = "copilot.project.displayName";
+const GITHUB_DATA_KEY: &str = "agentHost.githubData";
+
+/// The `session.db` metadata values that change when moving a VS Code agent session from
+/// `old_root` to `new_root`.
+fn moved_metadata(
+    metadata: &BTreeMap<String, String>,
+    old_root: &str,
+    new_root: &str,
+) -> BTreeMap<String, String> {
+    let mut changes = BTreeMap::new();
+    for key in FOLDER_KEYS {
+        if let Some(moved) = metadata
+            .get(*key)
+            .and_then(|uri| relocate_uri(uri, old_root, new_root))
+        {
+            changes.insert(key.to_string(), moved);
+        }
+    }
+    for key in FOLDER_LIST_KEYS {
+        let Some(Value::Array(mut uris)) = metadata
+            .get(*key)
+            .and_then(|text| serde_json::from_str::<Value>(text).ok())
+        else {
+            continue;
+        };
+        let mut changed = false;
+        for uri in &mut uris {
+            if let Some(moved) = uri
+                .as_str()
+                .and_then(|text| relocate_uri(text, old_root, new_root))
+            {
+                changed |= uri.as_str() != Some(moved.as_str());
+                *uri = Value::String(moved);
+            }
+        }
+        if changed {
+            changes.insert(key.to_string(), Value::Array(uris).to_string());
+        }
+    }
+    let project_name = changes
+        .get("copilot.project.uri")
+        .filter(|_| metadata.contains_key(PROJECT_NAME_KEY))
+        .and_then(|uri| file_uri_to_path(uri))
+        .map(|path| last_segment(&path));
+    if let Some(name) = project_name {
+        changes.insert(PROJECT_NAME_KEY.to_string(), name);
+    }
+    if let Some(Value::Object(mut github)) = metadata
+        .get(GITHUB_DATA_KEY)
+        .and_then(|text| serde_json::from_str::<Value>(text).ok())
+    {
+        if drop_folder_keys(&mut github, old_root) {
+            changes.insert(
+                GITHUB_DATA_KEY.to_string(),
+                Value::Object(github).to_string(),
+            );
+        }
+    }
+    changes.retain(|key, value| metadata.get(key) != Some(value));
+    changes
+}
+
+/// Moves the folders in the metadata of a VS Code agent session's `session.db`, from which
+/// VS Code rebuilds its `agent-host.db` row. None when nothing had to change.
+fn move_session_db(
+    db: &Path,
+    old_root: &str,
+    new_root: &str,
+) -> Result<Option<SessionDbSnapshot>, String> {
+    let fail = |err: rusqlite::Error| format!("Unable to update {}: {err}", db.display());
+    if !db.is_file() {
+        return Ok(None);
+    }
+    let mut conn = open_for_update(db)?;
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(fail)?;
+    if !has_table(&tx, "session_metadata").map_err(fail)? {
+        return Ok(None);
+    }
+    let mut metadata = BTreeMap::new();
+    {
+        let mut stmt = tx
+            .prepare("SELECT key, value FROM session_metadata WHERE value IS NOT NULL")
+            .map_err(fail)?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(fail)?;
+        for (key, value) in rows.flatten() {
+            let wanted = FOLDER_KEYS
+                .iter()
+                .chain(FOLDER_LIST_KEYS)
+                .chain([&PROJECT_NAME_KEY, &GITHUB_DATA_KEY])
+                .any(|wanted| *wanted == key);
+            if wanted {
+                metadata.insert(key, value);
+            }
+        }
+    }
+    let changes = moved_metadata(&metadata, old_root, new_root);
+    if changes.is_empty() {
+        return Ok(None);
+    }
+    for (key, value) in &changes {
+        tx.execute(
+            "UPDATE session_metadata SET value = ?1 WHERE key = ?2",
+            (value, key),
+        )
+        .map_err(fail)?;
+    }
+    tx.commit().map_err(fail)?;
+    Ok(Some(SessionDbSnapshot {
+        db: db.to_path_buf(),
+        metadata: changes
+            .keys()
+            .filter_map(|key| Some((key.clone(), metadata.get(key)?.clone())))
+            .collect(),
+    }))
+}
+
+fn restore_session_db(snapshot: &SessionDbSnapshot) -> Result<(), String> {
+    let db = &snapshot.db;
+    if !db.is_file() {
+        return Ok(());
+    }
+    let fail = |err: rusqlite::Error| format!("Unable to update {}: {err}", db.display());
+    let mut conn = open_for_update(db)?;
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(fail)?;
+    for (key, value) in &snapshot.metadata {
+        tx.execute(
+            "UPDATE session_metadata SET value = ?1 WHERE key = ?2",
+            (value, key),
+        )
+        .map_err(fail)?;
+    }
+    tx.commit().map_err(fail)
 }
 
 /// Compact JSON with sorted keys, the form in which VS Code stores and hashes payloads.
@@ -663,6 +959,7 @@ mod tests {
             before: folder(before),
             after: folder(after),
             agent_host: Vec::new(),
+            session_dbs: Vec::new(),
         };
         assert!(cli("/a", "/b").continued_by(&cli("/b", "/c")));
         assert!(!cli("/b", "/c").continued_by(&cli("/a", "/b")));
@@ -721,6 +1018,10 @@ mod tests {
     }
 
     fn agent_host_db(config_dir: &Path, payload: &Value) -> PathBuf {
+        agent_host_db_for(config_dir, ID, payload)
+    }
+
+    fn agent_host_db_for(config_dir: &Path, id: &str, payload: &Value) -> PathBuf {
         let db = config_dir.join(AGENT_HOST_DB);
         fs::create_dir_all(db.parent().unwrap()).unwrap();
         let conn = Connection::open(&db).unwrap();
@@ -730,9 +1031,13 @@ mod tests {
         )
         .unwrap();
         let text = canonical_json(payload);
+        let hash = Sha256::digest(text.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
         conn.execute(
-            "INSERT INTO sessions_v2 VALUES (?1, 'copilotcli', 'old', ?2)",
-            (format!("copilotcli:/{ID}"), text),
+            "INSERT INTO sessions_v2 VALUES (?1, 'copilotcli', ?2, ?3)",
+            (format!("copilotcli:/{id}"), hash, text),
         )
         .unwrap();
         db
@@ -787,6 +1092,7 @@ mod tests {
         let moved = move_cli_session(
             &dir,
             std::slice::from_ref(&config_dir),
+            &[],
             &old_s,
             &new_s,
             Some("me/new"),
@@ -796,6 +1102,7 @@ mod tests {
             before,
             after,
             agent_host,
+            session_dbs,
             ..
         } = &moved
         else {
@@ -833,7 +1140,7 @@ mod tests {
             serde_json::from_str(&serde_json::to_string(&moved).unwrap()).unwrap();
         assert_eq!(saved, moved);
 
-        restore_cli_session(&dir, before, after, agent_host).unwrap();
+        restore_cli_session(&dir, before, after, agent_host, session_dbs).unwrap();
         assert_eq!(
             fs::read_to_string(dir.join("workspace.yaml")).unwrap(),
             yaml
@@ -842,9 +1149,152 @@ mod tests {
 
         // Changed since: left alone.
         assert!(matches!(
-            restore_cli_session(&dir, before, after, agent_host),
+            restore_cli_session(&dir, before, after, agent_host, session_dbs),
             Err(MoveError::Gone(_))
         ));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    fn session_db(path: &Path, metadata: &[(&str, &str)], acknowledged_hash: &str) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let conn = Connection::open(path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE session_metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             CREATE TABLE catalog_sync_snapshot (singleton_id INTEGER PRIMARY KEY,
+               session_generation TEXT, source_revision INTEGER, projection_version INTEGER,
+               acknowledged_hash TEXT, pending_hash TEXT, pending_payload TEXT)",
+        )
+        .unwrap();
+        for (key, value) in metadata {
+            conn.execute("INSERT INTO session_metadata VALUES (?1, ?2)", (key, value))
+                .unwrap();
+        }
+        conn.execute(
+            "INSERT INTO catalog_sync_snapshot VALUES (1, 'g', 1, 2, ?1, NULL, NULL)",
+            [acknowledged_hash],
+        )
+        .unwrap();
+    }
+
+    fn session_db_state(path: &Path) -> (BTreeMap<String, String>, String) {
+        let conn = Connection::open(path).unwrap();
+        let metadata = conn
+            .prepare("SELECT key, value FROM session_metadata")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .flatten()
+            .collect();
+        let hash = conn
+            .query_row(
+                "SELECT acknowledged_hash FROM catalog_sync_snapshot",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        (metadata, hash)
+    }
+
+    /// VS Code knows agent sessions under their own ID, linked to the Copilot CLI session by
+    /// their `session.db`, which also holds the folders that VS Code rebuilds its list from.
+    #[test]
+    fn moves_vscode_agent_sessions_by_their_own_id() {
+        const VSCODE_ID: &str = "41ab822a-248e-48e4-b780-9a6a923b29f6";
+        let root = temp_dir("move-agent-session");
+        let old = root.join("Old");
+        let new = root.join("New");
+        fs::create_dir_all(&new).unwrap();
+        let (old_s, new_s) = (path_str(&old), path_str(&new));
+        let dir = root.join("session-state").join(ID);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("workspace.yaml"),
+            format!("id: {ID}\ncwd: {old_s}\ngit_root: {old_s}\n"),
+        )
+        .unwrap();
+
+        let config_dir = root.join("Code");
+        let (old_uri, new_uri) = (file_uri(&old_s), file_uri(&new_s));
+        let github = json!({ old_uri.clone(): { "owner": "me", "repo": "old" } }).to_string();
+        let payload = json!({
+            "data": {
+                "workingDirectories": [old_uri],
+                "project": { "displayName": "Old", "uri": old_uri },
+                "_meta": { "githubData": { old_uri.clone(): { "owner": "me", "repo": "old" } } }
+            },
+            "payloadVersion": 2
+        });
+        let db = agent_host_db_for(&config_dir, VSCODE_ID, &payload);
+        let (_, original, original_hash) = stored_payload(&db);
+        let session_path = config_dir
+            .join("agentSessionData")
+            .join(VSCODE_ID)
+            .join("session.db");
+        let working_dirs = json!([old_uri]).to_string();
+        let metadata = [
+            ("copilot.workingDirectory", old_uri.as_str()),
+            ("copilot.workingDirectories", working_dirs.as_str()),
+            ("copilot.customizationDirectory", old_uri.as_str()),
+            ("copilot.project.uri", old_uri.as_str()),
+            ("copilot.project.displayName", "Old"),
+            ("agentHost.githubData", github.as_str()),
+            ("customTitle", "Title"),
+        ];
+        session_db(&session_path, &metadata, &original_hash);
+        let original_metadata = session_db_state(&session_path).0;
+
+        let moved = move_cli_session(
+            &dir,
+            std::slice::from_ref(&config_dir),
+            &[AgentSession {
+                id: VSCODE_ID.to_string(),
+                db: session_path.clone(),
+            }],
+            &old_s,
+            &new_s,
+            None,
+        )
+        .unwrap();
+
+        let (data, _, hash) = stored_payload(&db);
+        assert_eq!(data["data"]["workingDirectories"], json!([new_uri]));
+        assert_eq!(data["data"]["project"]["uri"], json!(new_uri));
+        assert_eq!(data["data"]["project"]["displayName"], json!("New"));
+        let (metadata, receipt) = session_db_state(&session_path);
+        assert_eq!(metadata["copilot.workingDirectory"], new_uri);
+        assert_eq!(
+            metadata["copilot.workingDirectories"],
+            json!([new_uri]).to_string()
+        );
+        assert_eq!(metadata["copilot.customizationDirectory"], new_uri);
+        assert_eq!(metadata["copilot.project.uri"], new_uri);
+        assert_eq!(metadata["copilot.project.displayName"], "New");
+        assert_eq!(metadata["agentHost.githubData"], "{}");
+        assert_eq!(metadata["customTitle"], "Title");
+        assert_eq!(receipt, hash);
+
+        let saved: MovedSession =
+            serde_json::from_str(&serde_json::to_string(&moved).unwrap()).unwrap();
+        assert_eq!(saved, moved);
+        let MovedSession::Cli {
+            before,
+            after,
+            agent_host,
+            session_dbs,
+            ..
+        } = &moved
+        else {
+            panic!("expected a CLI session");
+        };
+        assert_eq!(agent_host.len(), 1);
+        assert_eq!(session_dbs.len(), 1);
+
+        restore_cli_session(&dir, before, after, agent_host, session_dbs).unwrap();
+        assert_eq!(stored_payload(&db).1, original);
+        assert_eq!(
+            session_db_state(&session_path),
+            (original_metadata, original_hash)
+        );
         fs::remove_dir_all(&root).unwrap();
     }
 }

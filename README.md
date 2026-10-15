@@ -67,7 +67,12 @@ CLI from another terminal or editor, or to clean up VS Code chats while VS Code 
   merging (or click **Move** next to an existing merge) to also move the sessions to the new
   project's folder, so VS Code and the Copilot CLI list them there too:
   - Copilot CLI sessions: `cwd`, `git_root` and `repository` in `workspace.yaml`, and the working
-    directories that VS Code's agent host caches in `agent-host.db`.
+    directories and project that VS Code's agent host keeps for them. VS Code knows these sessions
+    under its own session ID, so they are updated in that session's
+    `agentSessionData/<vscode-id>/session.db` (from which VS Code rebuilds its session list) and
+    in its `agent-host.db` row. Sessions moved by earlier versions only had the folder changed in
+    `workspace.yaml`, so VS Code still lists them under the old folder: **Unmerge** and merge
+    them again.
   - VS Code chats move to the new folder's workspace storage (chat file, editing session and their
     entries in `state.vscdb`). The new folder must have been opened in VS Code once, and neither
     folder may be open in VS Code while moving.
@@ -179,8 +184,8 @@ Keyboard (session browser): `Ctrl+F` / `Ctrl+K` focus search, `Esc` clear, `Up` 
 | Conversations            | `~/.copilot/session-state/<id>/events.jsonl`                                     | read      |
 | Session metadata         | `~/.copilot/session-state/<id>/workspace.yaml`                                   | read      |
 | In-use detection         | `~/.copilot/session-state/<id>/inuse.<pid>.hold` (exclusively locked while live) | read      |
-| VS Code title/done/diffs | `%APPDATA%/Code/User/globalStorage/agent-host.db` (`sessions_v2`)                | read-only |
-| VS Code id -> session id | `%APPDATA%/Code/agentSessionData/<vscode-id>/session.db`                         | read-only |
+| VS Code title/done/diffs | `%APPDATA%/Code/User/globalStorage/agent-host.db` (`sessions_v2`)                | read; folders written when moving |
+| VS Code id -> session id | `%APPDATA%/Code/agentSessionData/<vscode-id>/session.db`                         | read; folders written when moving |
 | VS Code local chats      | `%APPDATA%/Code/User/workspaceStorage/<hash>/chatSessions/<id>.json[l]`          | read/delete |
 | VS Code chat edits       | `%APPDATA%/Code/User/workspaceStorage/<hash>/chatEditingSessions/<id>/`          | delete    |
 | VS Code chat folder      | `%APPDATA%/Code/User/workspaceStorage/<hash>/workspace.json`                     | read-only |

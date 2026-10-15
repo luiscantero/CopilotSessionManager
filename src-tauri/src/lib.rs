@@ -772,6 +772,23 @@ fn refresh_vscode_links(
     sdk_to_vscode
 }
 
+/// The VS Code agent sessions that run Copilot CLI session `sdk_id`.
+fn agent_sessions(
+    links: &HashMap<PathBuf, VsCodeLink>,
+    sdk_id: &str,
+) -> Vec<session_move::AgentSession> {
+    let mut sessions: Vec<session_move::AgentSession> = links
+        .iter()
+        .filter(|(_, link)| link.sdk_id.as_deref() == Some(sdk_id))
+        .map(|(db, link)| session_move::AgentSession {
+            id: link.vscode_id.clone(),
+            db: db.clone(),
+        })
+        .collect();
+    sessions.sort_by(|a, b| a.db.cmp(&b.db));
+    sessions
+}
+
 fn normalize_path(path: &str) -> String {
     let path = path.trim().replace('\\', "/");
     let trimmed = path.trim_end_matches('/');
@@ -1362,6 +1379,7 @@ fn move_merged_project(index: &mut Index, path: &Path, key: &str) -> Result<Move
         .then(|| target.detail.clone());
     let config_dirs = vscode_config_dirs();
     let root = session_root()?;
+    refresh_vscode_links(&mut index.vscode_links, None);
 
     let mut report = MoveReport {
         folder: Some(folder.clone()),
@@ -1411,6 +1429,7 @@ fn move_merged_project(index: &mut Index, path: &Path, key: &str) -> Result<Move
                     session_move::move_cli_session(
                         &dir,
                         &config_dirs,
+                        &agent_sessions(&index.vscode_links, &summary.id),
                         &old_root,
                         &folder,
                         repository.as_deref(),
@@ -1489,6 +1508,7 @@ fn unmerge_project(index: &mut Index, path: &Path, key: &str) -> Result<UnmergeR
                 before,
                 after,
                 agent_host,
+                session_dbs,
             } => {
                 let dir = root.join(id);
                 if is_in_use(&dir) {
@@ -1496,7 +1516,7 @@ fn unmerge_project(index: &mut Index, path: &Path, key: &str) -> Result<UnmergeR
                         "it is in use. Close it and try again.".to_string(),
                     ))
                 } else {
-                    session_move::restore_cli_session(&dir, before, after, agent_host)
+                    session_move::restore_cli_session(&dir, before, after, agent_host, session_dbs)
                 }
             }
             session_move::MovedSession::VscodeChat {

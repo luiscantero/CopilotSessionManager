@@ -39,11 +39,14 @@ This extension puts all of them in one searchable list, wherever they were start
 - **Resume in terminal**: opens a terminal in the session's folder and runs
   `copilot --resume=<id>`. Asks first if the session is in use by another Copilot process.
 - **Open in VS Code chat**:
-  - VS Code chats open in the Chat editor when they belong to the current window's folder or
-    workspace. Otherwise the extension offers to open their folder in a new window, where the chat
-    is listed in the Chat view's history (VS Code only shows the chats of the open workspace).
-  - Copilot CLI sessions open as Copilot CLI chat sessions (requires the GitHub Copilot Chat
-    extension).
+  - VS Code chats open in the Chat view (wherever it is docked) when they belong to the current
+    window's folder or workspace. Otherwise the extension offers to open their folder in a new
+    window, where the chat is listed in the Chat view's history (VS Code only shows the chats of
+    the open workspace).
+  - Copilot CLI sessions open as Copilot CLI chat sessions in the Chat view (requires the GitHub
+    Copilot Chat extension).
+  - VS Code opens these sessions in an editor first; the extension then moves them into the Chat
+    view. VS Code versions without **Move Chat into Side Bar** keep them in the editor.
 - **Delete**: removes Copilot CLI session folders, and VS Code chats the way VS Code does (chat
   file, editing session and their entries in the workspace database). Sessions in use, owned by
   other apps (for example Windows Terminal Agent), or whose VS Code window is open cannot be

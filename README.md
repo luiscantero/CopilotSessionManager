@@ -45,9 +45,9 @@ CLI from another terminal or editor, or to clean up VS Code chats while VS Code 
 
 - **Resume in terminal** opens a terminal in the session's folder and runs
   `copilot --resume=<id>`, after a warning if the session is in use.
-- **Open in VS Code chat** opens VS Code chats in the Chat editor (or offers to open their folder
-  in a new window, since VS Code only lists the chats of the open workspace) and Copilot CLI
-  sessions as Copilot CLI chat sessions.
+- **Open in VS Code chat** opens VS Code chats in the Chat view, wherever it is docked (or offers
+  to open their folder in a new window, since VS Code only lists the chats of the open workspace),
+  and Copilot CLI sessions as Copilot CLI chat sessions in the Chat view.
 - The desktop app shows the resume command (`copilot --resume=<id>`, or `code "<folder>"` for VS
   Code chats) with a copy button.
 

@@ -115,9 +115,21 @@ function sameUri(a: vscode.Uri, b: vscode.Uri): boolean {
   return normalize(a) === normalize(b);
 }
 
+/** VS Code command that moves the active chat editor into the Chat view. */
+const MOVE_CHAT_INTO_VIEW = "workbench.action.chat.openInSidebar";
+
+/**
+ * Opens a chat session in the Chat view, wherever it is docked. VS Code opens chat sessions given
+ * by URI in an editor, so the chat is moved into the Chat view right after; on VS Code versions
+ * without that command it stays in the editor.
+ */
 async function openUri(uri: vscode.Uri): Promise<void> {
   try {
     await vscode.commands.executeCommand("vscode.open", uri);
+    const commands = await vscode.commands.getCommands(true);
+    if (commands.includes(MOVE_CHAT_INTO_VIEW)) {
+      await vscode.commands.executeCommand(MOVE_CHAT_INTO_VIEW);
+    }
   } catch (error) {
     vscode.window.showErrorMessage(`Unable to open the chat: ${error instanceof Error ? error.message : error}`);
   }

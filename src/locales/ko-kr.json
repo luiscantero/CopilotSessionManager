@@ -81,6 +81,7 @@
   "settings.language": "언어",
   "toast.searchFailed": "검색 실패: {error}",
   "toast.openFailed": "세션을 열 수 없음: {error}",
+  "toast.linkFailed": "링크를 열 수 없습니다: {error}",
   "toast.copyFailed": "복사 실패: {error}",
   "toast.clipboardUnavailable": "클립보드를 사용할 수 없습니다.",
   "toast.refreshFailed": "새로 고침 실패: {error}",

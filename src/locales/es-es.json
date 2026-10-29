@@ -81,6 +81,7 @@
   "settings.language": "Idioma",
   "toast.searchFailed": "Error en la búsqueda: {error}",
   "toast.openFailed": "No se puede abrir la sesión: {error}",
+  "toast.linkFailed": "No se pudo abrir el enlace: {error}",
   "toast.copyFailed": "Error al copiar: {error}",
   "toast.clipboardUnavailable": "El Portapapeles no está disponible",
   "toast.refreshFailed": "Error al actualizar: {error}",

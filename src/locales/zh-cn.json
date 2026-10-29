@@ -81,6 +81,7 @@
   "settings.language": "语言",
   "toast.searchFailed": "搜索失败：{error}",
   "toast.openFailed": "无法打开会话：{error}",
+  "toast.linkFailed": "无法打开链接：{error}",
   "toast.copyFailed": "复制失败：{error}",
   "toast.clipboardUnavailable": "剪贴板不可用",
   "toast.refreshFailed": "刷新失败：{error}",

@@ -81,6 +81,7 @@
   "settings.language": "Språk",
   "toast.searchFailed": "Sökningen misslyckades: {error}",
   "toast.openFailed": "Det gick inte att öppna sessionen: {error}",
+  "toast.linkFailed": "Det gick inte att öppna länken: {error}",
   "toast.copyFailed": "Det gick inte att kopiera: {error}",
   "toast.clipboardUnavailable": "Urklipp är inte tillgängligt",
   "toast.refreshFailed": "Uppdateringen misslyckades: {error}",

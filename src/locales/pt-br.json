@@ -81,6 +81,7 @@
   "settings.language": "Idioma",
   "toast.searchFailed": "Falha na pesquisa: {error}",
   "toast.openFailed": "Não foi possível abrir a sessão: {error}",
+  "toast.linkFailed": "Não foi possível abrir o link: {error}",
   "toast.copyFailed": "Falha ao copiar: {error}",
   "toast.clipboardUnavailable": "A área de transferência não está disponível",
   "toast.refreshFailed": "Falha ao atualizar: {error}",

@@ -111,10 +111,27 @@ async fn unmerge_project(
     .await
 }
 
+/// Opens a web link from a session in the default browser (or mail client).
+#[tauri::command]
+fn open_url(app: AppHandle, url: String) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let lower = url.to_ascii_lowercase();
+    if !["http://", "https://", "mailto:"]
+        .iter()
+        .any(|scheme| lower.starts_with(scheme))
+    {
+        return Err(format!("Unsupported link: {url}"));
+    }
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|err| err.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     migrate_legacy_app_dirs();
     tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
         .manage(AppState::default())
         .manage(window_state::WindowSizeState::default())
         .setup(|app| {
@@ -144,7 +161,8 @@ pub fn run() {
             list_projects,
             merge_project,
             move_merged_project,
-            unmerge_project
+            unmerge_project,
+            open_url
         ])
         .run(tauri::generate_context!())
         .expect("error while running Session Manager for GitHub Copilot");

@@ -81,6 +81,7 @@
   "settings.language": "اللغة",
   "toast.searchFailed": "فشل البحث: {error}",
   "toast.openFailed": "يتعذر فتح الجلسة: {error}",
+  "toast.linkFailed": "تعذر فتح الرابط: {error}",
   "toast.copyFailed": "فشل النسخ: {error}",
   "toast.clipboardUnavailable": "الحافظة غير متوفرة",
   "toast.refreshFailed": "فشل التحديث: {error}",

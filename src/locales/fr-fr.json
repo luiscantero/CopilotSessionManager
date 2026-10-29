@@ -81,6 +81,7 @@
   "settings.language": "Langue",
   "toast.searchFailed": "Échec de la recherche\u00a0: {error}",
   "toast.openFailed": "Impossible d'ouvrir la session\u00a0: {error}",
+  "toast.linkFailed": "Impossible d’ouvrir le lien : {error}",
   "toast.copyFailed": "Échec de la copie\u00a0: {error}",
   "toast.clipboardUnavailable": "Le Presse-papiers n'est pas disponible",
   "toast.refreshFailed": "Échec de l'actualisation\u00a0: {error}",

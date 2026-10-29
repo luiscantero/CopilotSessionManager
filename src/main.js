@@ -635,6 +635,18 @@ function highlightChat({ scroll = true } = {}) {
   }
 }
 
+function isWebUrl(url) {
+  return /^(https?:\/\/|mailto:)/i.test(url);
+}
+
+function inlineEmphasis(html) {
+  return html
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/__([^_]+)__/g, "<strong>$1</strong>")
+    .replace(/(^|[^*])\*([^*\s][^*]*?)\*(?!\*)/g, "$1<em>$2</em>")
+    .replace(/~~([^~]+)~~/g, "<del>$1</del>");
+}
+
 function inlineMarkdown(text) {
   return text
     .split(/(`+[^`]*?`+)/g)
@@ -642,14 +654,28 @@ function inlineMarkdown(text) {
       if (index % 2) {
         return `<code>${escapeHtml(part.replace(/^`+|`+$/g, ""))}</code>`;
       }
-      return escapeHtml(part)
-        .replace(/\[([^\]]+)\]\(([^)\s]+)(?:\s+&quot;[^&]*&quot;)?\)/g, '<span class="link" title="$2">$1</span>')
-        .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-        .replace(/__([^_]+)__/g, "<strong>$1</strong>")
-        .replace(/(^|[^*])\*([^*\s][^*]*?)\*(?!\*)/g, "$1<em>$2</em>")
-        .replace(/~~([^~]+)~~/g, "<del>$1</del>");
+      // Links become placeholders first so emphasis markers inside URLs stay untouched.
+      const links = [];
+      const html = escapeHtml(part).replace(
+        /\[([^\]]+)\]\(([^)\s]+)(?:\s+&quot;[^&]*&quot;)?\)/g,
+        (_, label, href) => `\u0000${links.push({ label, href }) - 1}\u0000`
+      );
+      return inlineEmphasis(html).replace(/\u0000(\d+)\u0000/g, (_, i) => {
+        const { label, href } = links[i];
+        const tag = isWebUrl(href.replace(/&amp;/g, "&")) ? "a" : "span";
+        const attrs = tag === "a" ? ` href="${href}"` : "";
+        return `<${tag} class="link"${attrs} title="${href}">${inlineEmphasis(label)}</${tag}>`;
+      });
     })
     .join("");
+}
+
+async function openLink(url) {
+  try {
+    await invoke("open_url", { url });
+  } catch (error) {
+    showToast(t("toast.linkFailed", { error }), true);
+  }
 }
 
 function splitTableRow(line) {
@@ -1177,6 +1203,13 @@ function bindEvents() {
     }
   });
   el.refresh.addEventListener("click", () => refresh());
+  el.chat.addEventListener("click", (event) => {
+    const link = event.target.closest("a.link[href]");
+    if (link) {
+      event.preventDefault();
+      openLink(link.getAttribute("href"));
+    }
+  });
   el.projectFilter.addEventListener("change", () => {
     setProject(el.projectFilter.value);
     renderList();

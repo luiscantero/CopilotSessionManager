@@ -81,6 +81,7 @@
   "settings.language": "Ngôn ngữ",
   "toast.searchFailed": "Tìm kiếm không thành công: {error}",
   "toast.openFailed": "Không thể mở phiên: {error}",
+  "toast.linkFailed": "Không thể mở liên kết: {error}",
   "toast.copyFailed": "Sao chép không thành công: {error}",
   "toast.clipboardUnavailable": "Bảng tạm không khả dụng",
   "toast.refreshFailed": "Làm mới không thành công: {error}",

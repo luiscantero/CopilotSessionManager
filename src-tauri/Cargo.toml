@@ -18,13 +18,14 @@ required-features = ["gui"]
 default = ["gui"]
 # The desktop app. Without it the crate only provides the search core and the JSON sidecar
 # (`run_sidecar`) used by the VS Code extension.
-gui = ["dep:tauri", "dep:tauri-build"]
+gui = ["dep:tauri", "dep:tauri-build", "dep:tauri-plugin-opener"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [], optional = true }
 
 [dependencies]
 tauri = { version = "2", features = [], optional = true }
+tauri-plugin-opener = { version = "2", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 serde_yaml = "0.9"

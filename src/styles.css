@@ -593,6 +593,14 @@ mark {
   text-decoration-color: rgba(77, 170, 252, 0.4);
 }
 
+.markdown a.link {
+  cursor: pointer;
+}
+
+.markdown a.link:hover {
+  text-decoration-color: currentColor;
+}
+
 .empty {
   display: grid;
   place-items: center;

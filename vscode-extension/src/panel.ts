@@ -122,6 +122,13 @@ export class SessionsPanel implements vscode.Disposable {
       const { session } = await this.sidecar.request<SessionDetail>("get_session", { id: args.id });
       return command === "resume_session" ? resumeInTerminal(session) : openInChat(session);
     }
+    if (command === "open_url") {
+      const url = typeof args.url === "string" ? args.url : "";
+      if (!/^(https?:\/\/|mailto:)/i.test(url)) {
+        throw new Error(`Unsupported link: ${url}`);
+      }
+      return vscode.env.openExternal(vscode.Uri.parse(url, true));
+    }
     if (command === "refresh_sessions") {
       const folders = Array.isArray(args.folders) ? args.folders.filter((folder) => typeof folder === "string") : [];
       return this.sidecar.refresh(folders);

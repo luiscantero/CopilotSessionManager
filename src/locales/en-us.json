@@ -81,6 +81,7 @@
   "settings.language": "Language",
   "toast.searchFailed": "Search failed: {error}",
   "toast.openFailed": "Unable to open session: {error}",
+  "toast.linkFailed": "Unable to open link: {error}",
   "toast.copyFailed": "Copy failed: {error}",
   "toast.clipboardUnavailable": "Clipboard is unavailable",
   "toast.refreshFailed": "Refresh failed: {error}",

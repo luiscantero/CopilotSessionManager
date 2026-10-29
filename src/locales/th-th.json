@@ -81,6 +81,7 @@
   "settings.language": "ภาษา",
   "toast.searchFailed": "การค้นหาล้มเหลว: {error}",
   "toast.openFailed": "ไม่สามารถเปิดเซสชันได้: {error}",
+  "toast.linkFailed": "ไม่สามารถเปิดลิงก์: {error}",
   "toast.copyFailed": "การคัดลอกล้มเหลว: {error}",
   "toast.clipboardUnavailable": "คลิปบอร์ดไม่พร้อมใช้งาน",
   "toast.refreshFailed": "การรีเฟรชล้มเหลว: {error}",

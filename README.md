@@ -35,7 +35,8 @@ CLI from another terminal or editor, or to clean up VS Code chats while VS Code 
 - Copilot CLI sessions and VS Code local chats (the "Local" sessions in VS Code's Chat view) in one
   list. VS Code chats are badged **VS Code chat**; chats that VS Code copied into several
   workspace storages are shown once, under their real folder.
-- Conversation reader with Markdown rendering and a copy button on every message. Only user
+- Conversation reader with Markdown rendering and a copy button on every message. Web links
+  (`http`, `https`, `mailto`) open in your browser. Only user
   prompts and top-level Copilot replies are shown; tool calls, sub-agent output, thinking and
   injected system/skill messages are skipped.
 - VS Code titles, `+/-` change counts and "done" state are shown when VS Code knows the session.

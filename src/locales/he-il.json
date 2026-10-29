@@ -81,6 +81,7 @@
   "settings.language": "שפה",
   "toast.searchFailed": "החיפוש נכשל: {error}",
   "toast.openFailed": "לא ניתן לפתוח את ההפעלה: {error}",
+  "toast.linkFailed": "לא ניתן לפתוח את הקישור: {error}",
   "toast.copyFailed": "ההעתקה נכשלה: {error}",
   "toast.clipboardUnavailable": "הלוח אינו זמין",
   "toast.refreshFailed": "הרענון נכשל: {error}",

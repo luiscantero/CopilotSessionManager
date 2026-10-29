@@ -81,6 +81,7 @@
   "settings.language": "Sprache",
   "toast.searchFailed": "Fehler bei der Suche: {error}",
   "toast.openFailed": "Sitzung kann nicht geöffnet werden: {error}",
+  "toast.linkFailed": "Link konnte nicht geöffnet werden: {error}",
   "toast.copyFailed": "Fehler beim Kopieren: {error}",
   "toast.clipboardUnavailable": "Die Zwischenablage ist nicht verfügbar",
   "toast.refreshFailed": "Fehler beim Aktualisieren: {error}",

@@ -81,6 +81,7 @@
   "settings.language": "Lingua",
   "toast.searchFailed": "Ricerca non riuscita: {error}",
   "toast.openFailed": "Non è possibile aprire la sessione: {error}",
+  "toast.linkFailed": "Impossibile aprire il link: {error}",
   "toast.copyFailed": "Copia non riuscita: {error}",
   "toast.clipboardUnavailable": "Gli Appunti non sono disponibili",
   "toast.refreshFailed": "Aggiornamento non riuscito: {error}",

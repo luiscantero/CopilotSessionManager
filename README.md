@@ -57,7 +57,8 @@ CLI from another terminal or editor, or to clean up VS Code chats while VS Code 
 - Sessions are grouped by repository (`repository` from `workspace.yaml`); sessions without one
   (for example started before the folder was a git repo, or in a subfolder) join the repository
   whose `git_root` contains their `cwd`, and otherwise fall back to their working folder. Filter
-  by repository next to the search box.
+  by repository next to the search box. The desktop app starts with the last selected repository,
+  or with all of them (*Show on startup* in settings).
 - **Merge projects** that were renamed or moved (for example ShotNotebook -> ShotGallery ->
   ShotCollector): select the old project in the filter, click the merge button next to it and
   choose the new project. Chains resolve to the newest project, and merges can be undone from the

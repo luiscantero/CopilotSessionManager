@@ -63,17 +63,23 @@ const el = {
   settingsClose: document.getElementById("settings-close"),
   settingsDialog: document.getElementById("settings-backdrop"),
   splitter: document.getElementById("splitter"),
+  startupProjectField: document.getElementById("startup-project-field"),
+  startupProjectSelect: document.getElementById("startup-project-select"),
   toast: document.getElementById("toast"),
   toggleDone: document.getElementById("toggle-done")
 };
+
+// The VS Code extension passes its workspace folders and picks the startup project from them.
+const IN_VSCODE = Array.isArray(window.__TAURI__?.workspaceFolders);
+const startupAll = !IN_VSCODE && localStorage.getItem("startupProject") === "all";
 
 const state = {
   hits: [],
   selectedId: null,
   selectedSession: null,
   showDone: localStorage.getItem("showDone") === "true",
-  project: localStorage.getItem("project") || "",
-  projectName: localStorage.getItem("projectName") || "",
+  project: startupAll ? "" : localStorage.getItem("project") || "",
+  projectName: startupAll ? "" : localStorage.getItem("projectName") || "",
   searchSeq: 0,
   detailSeq: 0,
   searchTimer: 0,
@@ -1031,6 +1037,8 @@ function openSettingsDialog() {
     .join("");
   el.languageSelect.value = i18n.code;
   el.languageSelect.disabled = !i18n.languages.length;
+  el.startupProjectField.hidden = IN_VSCODE;
+  el.startupProjectSelect.value = localStorage.getItem("startupProject") === "all" ? "all" : "last";
   el.settingsDialog.hidden = false;
   el.languageSelect.focus();
 }
@@ -1258,6 +1266,9 @@ function bindEvents() {
   el.settings.addEventListener("click", openSettingsDialog);
   el.settingsClose.addEventListener("click", closeSettingsDialog);
   el.languageSelect.addEventListener("change", () => changeLanguage(el.languageSelect.value));
+  el.startupProjectSelect.addEventListener("change", () =>
+    localStorage.setItem("startupProject", el.startupProjectSelect.value)
+  );
   el.settingsDialog.addEventListener("click", (event) => {
     if (event.target === el.settingsDialog) {
       closeSettingsDialog();

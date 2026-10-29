@@ -298,7 +298,8 @@ function setProject(key, name = "") {
   localStorage.setItem("projectName", state.projectName);
 }
 
-// In VS Code, start filtered to the project of the open folder, if it has sessions.
+// In VS Code, start filtered to the project of the open folder, or show all projects when that
+// folder has no sessions (without forgetting the last selected project for no-folder windows).
 async function selectWorkspaceProject() {
   const folders = window.__TAURI__?.workspaceFolders || [];
   if (!folders.length) {
@@ -308,6 +309,9 @@ async function selectWorkspaceProject() {
     const project = await invoke("project_for_folders", { folders });
     if (project) {
       setProject(project.key, project.name);
+    } else {
+      state.project = "";
+      state.projectName = "";
     }
   } catch (error) {
     console.warn("Unable to find the project of the workspace", error);

@@ -25,6 +25,8 @@ export interface SessionSummary {
   windowOpen: boolean;
   protection?: string | null;
   resumeCommand?: string | null;
+  /** ID under which VS Code's agent host knows a Copilot CLI session, when it differs. */
+  vscodeSessionId?: string;
 }
 
 export interface SearchHit extends SessionSummary {

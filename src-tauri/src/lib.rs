@@ -60,6 +60,9 @@ struct SessionSummary {
     protection: Option<String>,
     /// Command that continues the session (or opens it in its app).
     resume_command: Option<String>,
+    /// ID under which VS Code's agent host knows this Copilot CLI session, when it differs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    vscode_session_id: Option<String>,
 }
 
 /// Repository (or folder) a session belongs to, used to group and filter sessions.
@@ -954,8 +957,8 @@ fn rebuild(index: &mut Index) -> Result<(), String> {
                 return None;
             }
 
-            let vs = sdk_to_vscode
-                .get(id)
+            let vscode_session_id = sdk_to_vscode.get(id).filter(|vscode_id| *vscode_id != id);
+            let vs = vscode_session_id
                 .and_then(|vscode_id| vscode.get(vscode_id))
                 .or_else(|| vscode.get(id));
             let first_user = events
@@ -1002,6 +1005,7 @@ fn rebuild(index: &mut Index) -> Result<(), String> {
                 window_open: false,
                 protection,
                 resume_command: Some(format!("copilot --resume={id}")),
+                vscode_session_id: vscode_session_id.cloned(),
             };
             Some(Entry {
                 title_lower: title.to_lowercase(),
@@ -1872,6 +1876,7 @@ mod tests {
                 window_open: false,
                 protection: None,
                 resume_command: None,
+                vscode_session_id: None,
             },
             base_project: Project::default(),
             git_root: git_root.map(str::to_owned),

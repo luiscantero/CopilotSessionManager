@@ -248,5 +248,6 @@ exists (and every key is used).
   remote path. If VS Code is running but its window list can't be read, every VS Code chat counts
   as open and can't be deleted until VS Code is closed.
 - The extension contains a native binary, so each platform needs its own VSIX; `npm run package`
-  builds one for the current platform. Opening Copilot CLI sessions in the Chat view relies on the
-  GitHub Copilot Chat extension's `copilotcli` chat session provider.
+  builds one for the current platform. Opening Copilot CLI sessions in the Chat view relies on VS
+  Code's agent host (`agent-host-copilotcli`), or on older versions on the GitHub Copilot Chat
+  extension's `copilotcli` chat session provider.

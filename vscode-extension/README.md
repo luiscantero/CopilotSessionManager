@@ -91,7 +91,8 @@ the same features, for use without VS Code. Project merges are shared with it
 - Session paths assume the default VS Code (stable) profile.
 - VS Code chats of the workspace you have open cannot be deleted, because VS Code would write
   them back; use the desktop app with VS Code closed.
-- Opening Copilot CLI sessions in the Chat view relies on the GitHub Copilot Chat extension's
+- Opening Copilot CLI sessions in the Chat view relies on VS Code's agent host
+  (`agent-host-copilotcli`), or on older versions on the GitHub Copilot Chat extension's
   `copilotcli` chat session provider.
 
 ## Install

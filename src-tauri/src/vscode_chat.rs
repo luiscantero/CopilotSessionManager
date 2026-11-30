@@ -216,6 +216,7 @@ fn build_entry(file: &ChatFile, chat: &ParsedChat, meta: &ChatMeta) -> Entry {
             window_open: file.copies.iter().any(|copy| copy.workspace.window_open),
             protection: None,
             resume_command: workspace.open_command.clone(),
+            vscode_session_id: None,
         },
         git_root: workspace
             .is_git_root

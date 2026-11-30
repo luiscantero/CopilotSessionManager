@@ -43,7 +43,7 @@ export async function openInChat(session: SessionSummary): Promise<void> {
       }
       return;
     }
-    await openUri(vscode.Uri.from({ scheme: "copilotcli", path: `/${session.id}` }));
+    await openUri(await copilotCliUri(session));
     return;
   }
 
@@ -113,6 +113,23 @@ function sameUri(a: vscode.Uri, b: vscode.Uri): boolean {
     return uri.scheme === "file" && process.platform !== "linux" ? text.toLowerCase() : text;
   };
   return normalize(a) === normalize(b);
+}
+
+/** Registered by Copilot Chat only when its extension-host `copilotcli` session provider is active. */
+const LEGACY_CLI_PROVIDER_COMMAND = "github.copilot.cli.sessions.resumeInTerminal";
+
+/**
+ * Chat URI of a Copilot CLI session. Newer VS Code serves these sessions from its built-in agent
+ * host (`agent-host-copilotcli:`) and turns off Copilot Chat's legacy `copilotcli:` provider.
+ * Sessions the agent host created have their own VS Code session ID.
+ */
+async function copilotCliUri(session: SessionSummary): Promise<vscode.Uri> {
+  await vscode.extensions.getExtension("GitHub.copilot-chat")?.activate();
+  const commands = await vscode.commands.getCommands(true);
+  if (commands.includes(LEGACY_CLI_PROVIDER_COMMAND)) {
+    return vscode.Uri.from({ scheme: "copilotcli", path: `/${session.id}` });
+  }
+  return vscode.Uri.from({ scheme: "agent-host-copilotcli", path: `/${session.vscodeSessionId ?? session.id}` });
 }
 
 /** VS Code command that moves the active chat editor into the Chat view. */

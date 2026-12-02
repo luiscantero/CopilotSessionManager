@@ -36,7 +36,9 @@ This extension puts all of them in one searchable list, wherever they were start
   repository filter, project merging, copy buttons and delete. It updates automatically while
   sessions change on disk. When it opens, the filter selects the project of the open folder, or
   all projects if that folder has no sessions (with no folder open, it keeps the last selection).
-  Those sessions are listed first, while the others are indexed in the background.
+  Those sessions are listed first, while the others are indexed in the background. Forked
+  sessions are nested under the session they were forked from; hover it for the chevron that
+  shows or hides them. Quick search lists matching forks right after their parent.
 - **Resume in terminal**: opens a terminal in the session's folder and runs
   `copilot --resume=<id>`. Asks first if the session is in use by another Copilot process.
 - **Open in VS Code chat**:

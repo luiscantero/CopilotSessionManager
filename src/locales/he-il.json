@@ -22,6 +22,8 @@
   "list.loadFailed": "לא ניתן לטעון הפעלות.",
   "list.noMatches": "אין הפעלות שתואמות למסנן.",
   "list.empty": "לא נמצאו הפעלות.",
+  "list.showForks": "הצג פיצולים",
+  "list.hideForks": "הסתר פיצולים",
   "badge.inUse": "בשימוש",
   "badge.vscodeChat": "צ'אט VS Code",
   "badge.protected": "מוגן",

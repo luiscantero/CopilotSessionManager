@@ -22,6 +22,8 @@
   "list.loadFailed": "ไม่สามารถโหลดเซสชันได้",
   "list.noMatches": "ไม่มีเซสชันที่ตรงกับตัวกรองของคุณ",
   "list.empty": "ไม่พบเซสชัน",
+  "list.showForks": "แสดงฟอร์ก",
+  "list.hideForks": "ซ่อนฟอร์ก",
   "badge.inUse": "กำลังใช้งาน",
   "badge.vscodeChat": "แชท VS Code",
   "badge.protected": "ได้รับการป้องกัน",

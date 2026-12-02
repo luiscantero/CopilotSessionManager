@@ -63,6 +63,9 @@ struct SessionSummary {
     /// ID under which VS Code's agent host knows this Copilot CLI session, when it differs.
     #[serde(skip_serializing_if = "Option::is_none")]
     vscode_session_id: Option<String>,
+    /// Copilot CLI session this one was forked from, when that session is listed too.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    forked_from: Option<String>,
 }
 
 /// Repository (or folder) a session belongs to, used to group and filter sessions.
@@ -118,6 +121,9 @@ struct ParsedEvents {
     lowered: Vec<String>,
     first_timestamp: Option<String>,
     last_timestamp: Option<String>,
+    /// A forked session starts with a copy of its parent's events; this is the parent and the
+    /// number of copied messages.
+    fork: Option<(String, usize)>,
 }
 
 impl ParsedEvents {
@@ -128,6 +134,7 @@ impl ParsedEvents {
             first_timestamp: messages.first().and_then(|m| m.timestamp.clone()),
             last_timestamp: messages.last().and_then(|m| m.timestamp.clone()),
             messages,
+            fork: None,
         }
     }
 }
@@ -141,6 +148,8 @@ struct Entry {
     owner_app: Option<String>,
     title_lower: String,
     events: Arc<ParsedEvents>,
+    /// Messages before this one were copied from the parent of a fork and are found there.
+    search_from: usize,
 }
 
 #[derive(Default)]
@@ -208,6 +217,19 @@ struct VsCodeLink {
     stamp: FileStamp,
     vscode_id: String,
     sdk_id: Option<String>,
+    /// A further chat of the VS Code session, such as a fork, that runs its own Copilot CLI
+    /// session. VS Code lists it under the session and only shows it there.
+    peer: bool,
+    /// The chat's title in VS Code, kept for peer chats.
+    title: Option<String>,
+}
+
+/// How VS Code's agent host knows a Copilot CLI session.
+struct AgentLink {
+    vscode_id: String,
+    /// The session runs a peer chat of the VS Code session `vscode_id`.
+    peer: bool,
+    title: Option<String>,
 }
 
 #[derive(Default)]
@@ -606,6 +628,7 @@ fn read_vscode_state() -> HashMap<String, VsCodeState> {
 
 fn parse_events(path: &Path, stamp: FileStamp) -> ParsedEvents {
     let mut messages = Vec::new();
+    let mut fork = None;
     if let Ok(file) = File::open(path) {
         let mut reader = BufReader::with_capacity(1 << 20, file);
         let mut line = Vec::new();
@@ -614,6 +637,13 @@ fn parse_events(path: &Path, stamp: FileStamp) -> ParsedEvents {
             match reader.read_until(b'\n', &mut line) {
                 Ok(0) | Err(_) => break,
                 Ok(_) => {}
+            }
+            if line.starts_with(br#"{"type":"session.info""#) {
+                // A fork of a fork also copies its parent's fork event; the last one counts.
+                if let Some(parent) = fork_parent(&line) {
+                    fork = Some((parent, messages.len()));
+                }
+                continue;
             }
             // Events are serialized with `type` first, so most large tool events are skipped
             // without JSON parsing.
@@ -645,7 +675,29 @@ fn parse_events(path: &Path, stamp: FileStamp) -> ParsedEvents {
             });
         }
     }
-    ParsedEvents::new(stamp, messages)
+    ParsedEvents {
+        fork,
+        ..ParsedEvents::new(stamp, messages)
+    }
+}
+
+/// The parent session ID of a fork event: `Forked from "<title>" (<parent>) as "<title>" (<id>).`
+fn fork_parent(line: &[u8]) -> Option<String> {
+    let event = serde_json::from_slice::<Value>(line).ok()?;
+    let data = &event["data"];
+    if data["infoType"].as_str() != Some("fork") {
+        return None;
+    }
+    let message = data["message"].as_str()?.strip_prefix("Forked from ")?;
+    // Titles are free text, so take the IDs from the end.
+    let ids: Vec<&str> = message
+        .match_indices('(')
+        .filter_map(|(start, _)| message.get(start + 1..start + 38))
+        .filter_map(|text| text.strip_suffix(')'))
+        .filter(|id| is_session_id(id))
+        .collect();
+    let parent = ids.len().checked_sub(2).map(|i| ids[i])?;
+    Some(parent.to_ascii_lowercase())
 }
 
 fn hold_files(dir: &Path) -> Vec<PathBuf> {
@@ -705,55 +757,118 @@ fn file_stamp(path: &Path) -> FileStamp {
         .unwrap_or((0, None))
 }
 
-fn read_sdk_session_id(db_path: &Path) -> Option<String> {
+/// The Copilot SDK session a VS Code chat runs and, for peer chats, the chat's title.
+fn read_chat_link(db_path: &Path, peer: bool) -> (Option<String>, Option<String>) {
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    let conn = Connection::open_with_flags(db_path, flags).ok()?;
+    let Ok(conn) = Connection::open_with_flags(db_path, flags) else {
+        return (None, None);
+    };
     let _ = conn.busy_timeout(Duration::from_millis(200));
-    let value: String = conn
-        .query_row(
-            "SELECT value FROM session_metadata WHERE key = 'defaultChatProviderData'",
-            [],
+    let read = |key: &str| -> Option<String> {
+        conn.query_row(
+            "SELECT value FROM session_metadata WHERE key = ?1",
+            [key],
             |row| row.get(0),
         )
-        .ok()?;
-    let value = serde_json::from_str::<Value>(&value).ok()?;
-    value["sdkSessionId"]
-        .as_str()
-        .filter(|id| is_session_id(id))
-        .map(str::to_ascii_lowercase)
+        .ok()
+    };
+    let sdk_id = |key: &str| {
+        let value = serde_json::from_str::<Value>(&read(key)?).ok()?;
+        value["sdkSessionId"]
+            .as_str()
+            .filter(|id| is_session_id(id))
+            .map(str::to_ascii_lowercase)
+    };
+    if !peer {
+        return (sdk_id("defaultChatProviderData"), None);
+    }
+    // A peer chat inherits the session's default provider data, which names the main chat's
+    // Copilot session; its own is the chat provider data.
+    let title = non_empty(read("customTitle").as_deref());
+    (sdk_id("agentHost.chatProviderData"), title)
+}
+
+/// VS Code session ID of a peer chat folder, `<chat id>-<base64url("copilotcli:/<session id>")>`.
+fn peer_chat_session(name: &str) -> Option<String> {
+    let (chat, encoded) = name.split_at_checked(36)?;
+    let encoded = encoded.strip_prefix('-')?;
+    if !is_session_id(chat) {
+        return None;
+    }
+    let uri = String::from_utf8(decode_base64url(encoded)?).ok()?;
+    let id = uri.strip_prefix("copilotcli:/")?;
+    is_session_id(id).then(|| id.to_ascii_lowercase())
+}
+
+fn decode_base64url(text: &str) -> Option<Vec<u8>> {
+    let mut bytes = Vec::with_capacity(text.len() * 3 / 4);
+    let (mut buffer, mut bits) = (0u32, 0u32);
+    for c in text.trim_end_matches('=').bytes() {
+        let value = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'-' | b'+' => 62,
+            b'_' | b'/' => 63,
+            _ => return None,
+        };
+        buffer = (buffer << 6) | u32::from(value);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            bytes.push((buffer >> bits) as u8);
+            buffer &= (1 << bits) - 1;
+        }
+    }
+    Some(bytes)
 }
 
 /// VS Code agent sessions use their own IDs; each per-session database records the Copilot
-/// SDK session ID that names the folder in `~/.copilot/session-state`. With `only`, reads just
+/// SDK session ID that names the folder in `~/.copilot/session-state`. Further chats of a
+/// session, such as forks, have their own folder and Copilot session. With `only`, reads just
 /// the databases of those VS Code session IDs and keeps the other cached links.
 fn refresh_vscode_links(
     cache: &mut HashMap<PathBuf, VsCodeLink>,
     only: Option<&HashSet<String>>,
-) -> HashMap<String, String> {
-    let candidates: Vec<(PathBuf, String)> = vscode_config_dirs()
+) -> HashMap<String, AgentLink> {
+    let candidates: Vec<(PathBuf, String, bool)> = vscode_config_dirs()
         .into_iter()
         .filter_map(|config_dir| fs::read_dir(config_dir.join("agentSessionData")).ok())
         .flat_map(|entries| entries.flatten())
         .filter_map(|entry| {
-            let id = entry.file_name().into_string().ok()?.to_ascii_lowercase();
-            let wanted = is_session_id(&id) && only.is_none_or(|only| only.contains(&id));
+            let name = entry.file_name().into_string().ok()?.to_ascii_lowercase();
+            let (id, peer) = if is_session_id(&name) {
+                (name, false)
+            } else {
+                // The base64 part is case-sensitive.
+                (peer_chat_session(&entry.file_name().into_string().ok()?)?, true)
+            };
+            let wanted = only.is_none_or(|only| only.contains(&id));
             let db_path = entry.path().join("session.db");
-            (wanted && db_path.is_file()).then_some((db_path, id))
+            (wanted && db_path.is_file()).then_some((db_path, id, peer))
         })
         .collect();
 
     let previous = &*cache;
     let links: Vec<(PathBuf, VsCodeLink)> = candidates
         .into_par_iter()
-        .map(|(db_path, vscode_id)| {
+        .map(|(db_path, vscode_id, peer)| {
             let stamp = file_stamp(&db_path);
+            // The Copilot session of a chat never changes, but a peer chat can be renamed.
             let link = match previous.get(&db_path) {
-                Some(link) if link.sdk_id.is_some() || link.stamp == stamp => link.clone(),
-                _ => VsCodeLink {
-                    stamp,
-                    sdk_id: read_sdk_session_id(&db_path),
-                    vscode_id,
-                },
+                Some(link) if (link.sdk_id.is_some() && !peer) || link.stamp == stamp => {
+                    link.clone()
+                }
+                _ => {
+                    let (sdk_id, title) = read_chat_link(&db_path, peer);
+                    VsCodeLink {
+                        stamp,
+                        sdk_id,
+                        vscode_id,
+                        peer,
+                        title,
+                    }
+                }
             };
             (db_path, link)
         })
@@ -764,25 +879,34 @@ fn refresh_vscode_links(
     } else {
         *cache = links.into_iter().collect();
     }
-    let mut sdk_to_vscode = HashMap::new();
+    let mut sdk_to_vscode: HashMap<String, AgentLink> = HashMap::new();
     for link in cache.values() {
-        if let Some(sdk_id) = &link.sdk_id {
-            sdk_to_vscode
-                .entry(sdk_id.clone())
-                .or_insert_with(|| link.vscode_id.clone());
+        let Some(sdk_id) = &link.sdk_id else {
+            continue;
+        };
+        let agent_link = AgentLink {
+            vscode_id: link.vscode_id.clone(),
+            peer: link.peer,
+            title: link.title.clone(),
+        };
+        match sdk_to_vscode.get(sdk_id) {
+            Some(existing) if !existing.peer || link.peer => {}
+            _ => {
+                sdk_to_vscode.insert(sdk_id.clone(), agent_link);
+            }
         }
     }
     sdk_to_vscode
 }
 
-/// The VS Code agent sessions that run Copilot CLI session `sdk_id`.
+/// The VS Code agent sessions whose main chat runs Copilot CLI session `sdk_id`.
 fn agent_sessions(
     links: &HashMap<PathBuf, VsCodeLink>,
     sdk_id: &str,
 ) -> Vec<session_move::AgentSession> {
     let mut sessions: Vec<session_move::AgentSession> = links
         .iter()
-        .filter(|(_, link)| link.sdk_id.as_deref() == Some(sdk_id))
+        .filter(|(_, link)| !link.peer && link.sdk_id.as_deref() == Some(sdk_id))
         .map(|(db, link)| session_move::AgentSession {
             id: link.vscode_id.clone(),
             db: db.clone(),
@@ -957,17 +1081,24 @@ fn rebuild(index: &mut Index) -> Result<(), String> {
                 return None;
             }
 
-            let vscode_session_id = sdk_to_vscode.get(id).filter(|vscode_id| *vscode_id != id);
+            let link = sdk_to_vscode.get(id);
+            let vscode_session_id = link
+                .map(|link| &link.vscode_id)
+                .filter(|vscode_id| *vscode_id != id);
             let vs = vscode_session_id
                 .and_then(|vscode_id| vscode.get(vscode_id))
                 .or_else(|| vscode.get(id));
+            // The state of a peer chat's VS Code session describes the session's main chat.
+            let peer = link.is_some_and(|link| link.peer);
             let first_user = events
                 .messages
                 .iter()
                 .find(|m| m.role == "user")
                 .map(|m| m.content.as_str());
-            let title_source = vs
-                .and_then(|s| s.summary.clone())
+            let title_source = link
+                .filter(|link| link.peer)
+                .and_then(|link| link.title.clone())
+                .or_else(|| vs.filter(|_| !peer).and_then(|s| s.summary.clone()))
                 .or_else(|| meta.name.clone())
                 .or_else(|| meta.summary.clone())
                 .or_else(|| first_user.map(str::to_owned))
@@ -998,14 +1129,15 @@ fn rebuild(index: &mut Index) -> Result<(), String> {
                     events.last_timestamp.as_ref(),
                 ]),
                 message_count: events.messages.len(),
-                additions: vs.and_then(|s| s.additions),
-                deletions: vs.and_then(|s| s.deletions),
+                additions: vs.filter(|_| !peer).and_then(|s| s.additions),
+                deletions: vs.filter(|_| !peer).and_then(|s| s.deletions),
                 done: vs.is_some_and(|s| s.done),
                 in_use,
                 window_open: false,
                 protection,
                 resume_command: Some(format!("copilot --resume={id}")),
                 vscode_session_id: vscode_session_id.cloned(),
+                forked_from: events.fork.as_ref().map(|(parent, _)| parent.clone()),
             };
             Some(Entry {
                 title_lower: title.to_lowercase(),
@@ -1013,10 +1145,22 @@ fn rebuild(index: &mut Index) -> Result<(), String> {
                 base_project: Project::default(),
                 git_root: meta.git_root,
                 owner_app,
+                search_from: events.fork.as_ref().map_or(0, |(_, copied)| *copied),
                 events,
             })
         })
         .collect();
+
+    // A fork whose parent is gone (deleted, or not indexed yet) stands on its own.
+    let cli_ids: HashSet<String> = entries.iter().map(|e| e.summary.id.clone()).collect();
+    for entry in &mut entries {
+        if let Some(parent) = &entry.summary.forked_from {
+            if *parent == entry.summary.id || !cli_ids.contains(parent) {
+                entry.summary.forked_from = None;
+                entry.search_from = 0;
+            }
+        }
+    }
 
     entries.extend(vscode_chat::index(
         &mut index.vscode_chats,
@@ -1071,11 +1215,10 @@ fn search(index: &Index, query: &str) -> Vec<SearchHit> {
                 if entry.title_lower.contains(term) {
                     continue;
                 }
-                let position = entry
-                    .events
-                    .lowered
+                let position = entry.events.lowered[entry.search_from..]
                     .iter()
-                    .position(|message| message.contains(term))?;
+                    .position(|message| message.contains(term))?
+                    + entry.search_from;
                 if snippet.is_none() {
                     snippet = Some(make_snippet(
                         &entry.events.messages[position],
@@ -1850,6 +1993,78 @@ mod tests {
         assert_eq!(search(&index, "").len(), 1);
     }
 
+    #[test]
+    fn detects_fork_parent_and_copied_messages() {
+        let parent = "d8c5fe4f-3217-43e0-bb08-0d0b789c9876";
+        let grandparent = "11111111-2222-4333-8444-555555555555";
+        let fork_event = |from: &str, id: &str| {
+            format!(
+                r#"{{"type":"session.info","data":{{"infoType":"fork","message":"Forked from \"Fix (see 00000000-0000-4000-8000-000000000000)\" ({from}) as \"Fix (fork)\" ({id})."}}}}"#
+            )
+        };
+        let path = temp_file(
+            "fork-events.jsonl",
+            &[
+                r#"{"type":"user.message","data":{"content":"copied question"}}"#.to_string(),
+                fork_event(grandparent, parent),
+                r#"{"type":"assistant.message","data":{"content":"copied answer"}}"#.to_string(),
+                r#"{"type":"session.info","data":{"infoType":"fork","message":"Forked this session into \"x\" (22222222-2222-4333-8444-555555555555)."}}"#.to_string(),
+                fork_event(parent, "686da9b0-7ab2-4b40-b8f7-5b0706e1f9f8"),
+                r#"{"type":"user.message","data":{"content":"new question"}}"#.to_string(),
+                String::new(),
+            ]
+            .join("\n"),
+        );
+        let parsed = parse_events(&path, (0, None));
+        fs::remove_file(path).unwrap();
+
+        assert_eq!(parsed.messages.len(), 3);
+        assert_eq!(parsed.fork, Some((parent.to_string(), 2)));
+    }
+
+    #[test]
+    fn search_skips_messages_a_fork_copied_from_its_parent() {
+        let message = |content: &str| ChatMessage {
+            role: "user",
+            content: content.to_string(),
+            timestamp: None,
+        };
+        let entry = Entry {
+            search_from: 1,
+            ..test_entry(
+                "Fork",
+                vec![message("copied broker"), message("new dataflow")],
+                None,
+                None,
+                None,
+            )
+        };
+        let index = Index {
+            entries: vec![entry],
+            ..Index::default()
+        };
+
+        assert!(search(&index, "broker").is_empty());
+        let hits = search(&index, "dataflow");
+        assert_eq!(hits[0].snippet.as_ref().unwrap().text, "new dataflow");
+    }
+
+    #[test]
+    fn reads_vscode_session_of_peer_chat_folders() {
+        assert_eq!(
+            peer_chat_session(
+                "c1d561c3-96fe-4d22-92d6-e55fe73e926b-Y29waWxvdGNsaTovY2YyZjhjMDYtZWFhNC00YzdkLWI4YjEtOTE5ZTUzMmE1Zjg0"
+            )
+            .as_deref(),
+            Some("cf2f8c06-eaa4-4c7d-b8b1-919e532a5f84")
+        );
+        assert_eq!(peer_chat_session("cf2f8c06-eaa4-4c7d-b8b1-919e532a5f84"), None);
+        assert_eq!(
+            peer_chat_session("c1d561c3-96fe-4d22-92d6-e55fe73e926b-bm90LWEtY2xpLXNlc3Npb24"),
+            None
+        );
+    }
+
     fn test_entry(
         title: &str,
         messages: Vec<ChatMessage>,
@@ -1877,17 +2092,20 @@ mod tests {
                 protection: None,
                 resume_command: None,
                 vscode_session_id: None,
+                forked_from: None,
             },
             base_project: Project::default(),
             git_root: git_root.map(str::to_owned),
             owner_app: None,
             title_lower: title.to_lowercase(),
+            search_from: 0,
             events: Arc::new(ParsedEvents {
                 stamp: (0, None),
                 lowered: messages.iter().map(|m| m.content.to_lowercase()).collect(),
                 messages,
                 first_timestamp: None,
                 last_timestamp: None,
+                fork: None,
             }),
         }
     }

@@ -217,12 +217,14 @@ fn build_entry(file: &ChatFile, chat: &ParsedChat, meta: &ChatMeta) -> Entry {
             protection: None,
             resume_command: workspace.open_command.clone(),
             vscode_session_id: None,
+            forked_from: None,
         },
         git_root: workspace
             .is_git_root
             .then(|| workspace.folder.clone())
             .flatten(),
         owner_app: None,
+        search_from: 0,
         events: events.clone(),
     }
 }

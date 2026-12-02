@@ -22,6 +22,8 @@
   "list.loadFailed": "Không thể tải phiên.",
   "list.noMatches": "Không có phiên nào khớp với bộ lọc của bạn.",
   "list.empty": "Không tìm thấy phiên nào.",
+  "list.showForks": "Hiện các nhánh",
+  "list.hideForks": "Ẩn các nhánh",
   "badge.inUse": "Đang sử dụng",
   "badge.vscodeChat": "Trò chuyện VS Code",
   "badge.protected": "Được bảo vệ",

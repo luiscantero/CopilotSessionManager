@@ -22,6 +22,8 @@
   "list.loadFailed": "세션을 로드할 수 없습니다.",
   "list.noMatches": "필터와 일치하는 세션이 없습니다.",
   "list.empty": "세션을 찾을 수 없습니다.",
+  "list.showForks": "포크 표시",
+  "list.hideForks": "포크 숨기기",
   "badge.inUse": "사용 중",
   "badge.vscodeChat": "VS Code 채팅",
   "badge.protected": "보호됨",

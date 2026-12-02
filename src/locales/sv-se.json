@@ -22,6 +22,8 @@
   "list.loadFailed": "Det gick inte att läsa in sessionerna.",
   "list.noMatches": "Inga sessioner matchar filtret.",
   "list.empty": "Inga sessioner hittades.",
+  "list.showForks": "Visa förgreningar",
+  "list.hideForks": "Dölj förgreningar",
   "badge.inUse": "Används",
   "badge.vscodeChat": "VS Code-chatt",
   "badge.protected": "Skyddad",

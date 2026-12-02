@@ -41,6 +41,10 @@ CLI from another terminal or editor, or to clean up VS Code chats while VS Code 
   injected system/skill messages are skipped.
 - VS Code titles, `+/-` change counts and "done" state are shown when VS Code knows the session.
   Done sessions are hidden by default (toggle with the double-check button).
+- Forked sessions are listed under the session they were forked from, like in VS Code's sessions
+  view: hover the parent for the chevron that shows or hides its forks (or use the left/right
+  arrow keys). A fork's search only covers the messages added after the fork, so the conversation
+  it copied from its parent is found in the parent.
 
 ### Resume and open (extension)
 

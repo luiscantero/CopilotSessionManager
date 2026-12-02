@@ -22,6 +22,8 @@
   "list.loadFailed": "セッションを読み込めません。",
   "list.noMatches": "フィルターに一致するセッションはありません。",
   "list.empty": "セッションが見つかりません。",
+  "list.showForks": "フォークを表示",
+  "list.hideForks": "フォークを非表示",
   "badge.inUse": "使用中",
   "badge.vscodeChat": "VS Code チャット",
   "badge.protected": "保護済み",

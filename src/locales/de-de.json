@@ -22,6 +22,8 @@
   "list.loadFailed": "Sitzungen können nicht geladen werden.",
   "list.noMatches": "Keine Sitzungen entsprechen Ihrem Filter.",
   "list.empty": "Keine Sitzungen gefunden.",
+  "list.showForks": "Forks anzeigen",
+  "list.hideForks": "Forks ausblenden",
   "badge.inUse": "In Verwendung",
   "badge.vscodeChat": "VS Code-Chat",
   "badge.protected": "Geschützt",

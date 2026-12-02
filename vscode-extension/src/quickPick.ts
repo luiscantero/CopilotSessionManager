@@ -41,7 +41,7 @@ export async function searchSessions(context: vscode.ExtensionContext, sidecar: 
       if (seq !== searchSeq) {
         return;
       }
-      const items = hits.filter((hit) => showDone || !hit.done).map(toItem);
+      const items = withForksAfterParents(hits.filter((hit) => showDone || !hit.done)).map(toItem);
       const active = quickPick.activeItems[0]?.hit.id;
       quickPick.items = items;
       const keep = items.find((item) => item.hit.id === active);
@@ -133,6 +133,31 @@ function runDefaultAction(context: vscode.ExtensionContext, sidecar: Sidecar, hi
   }
 }
 
+/** Lists forked sessions right after the session they were forked from, when both match. */
+function withForksAfterParents(hits: SearchHit[]): SearchHit[] {
+  const ids = new Set(hits.map((hit) => hit.id));
+  const forks = new Map<string, SearchHit[]>();
+  for (const hit of hits) {
+    if (hit.forkedFrom && ids.has(hit.forkedFrom)) {
+      forks.set(hit.forkedFrom, [...(forks.get(hit.forkedFrom) ?? []), hit]);
+    }
+  }
+  const ordered: SearchHit[] = [];
+  const added = new Set<string>();
+  const add = (hit: SearchHit) => {
+    if (added.has(hit.id)) {
+      return;
+    }
+    added.add(hit.id);
+    ordered.push(hit);
+    forks.get(hit.id)?.forEach(add);
+  };
+  hits.filter((hit) => !hit.forkedFrom || !ids.has(hit.forkedFrom)).forEach(add);
+  // Forks in a cycle of parents have no root.
+  hits.forEach(add);
+  return ordered;
+}
+
 function toItem(hit: SearchHit): HitItem {
   const badges = [hit.inUse ? "In use" : "", hit.done ? "Done" : "", hit.protection ? "Protected" : ""].filter(Boolean);
   const description = [hit.project.name, relativeTime(hit.updatedAt), ...badges].filter(Boolean).join(" · ");
@@ -144,9 +169,10 @@ function toItem(hit: SearchHit): HitItem {
     chatButton,
     ...(hit.resumeCommand ? [copyButton] : [])
   ];
+  const sourceIcon = hit.source === "vscode" ? "comment-discussion" : "terminal";
   return {
     hit,
-    label: `$(${hit.source === "vscode" ? "comment-discussion" : "terminal"}) ${hit.title}`,
+    label: `$(${hit.forkedFrom ? "repo-forked" : sourceIcon}) ${hit.title}`,
     description,
     detail: snippet,
     buttons,

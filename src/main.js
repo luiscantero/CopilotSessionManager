@@ -8,6 +8,7 @@ const ICONS = {
   chat: '<svg viewBox="0 0 16 16"><path d="M2.5 3.5h11v7.5h-6.5l-3 2.5V11h-1.5z"/></svg>',
   check: '<svg viewBox="0 0 16 16"><path d="M3 8.5l3 3 7-7"/></svg>',
   checkAll: '<svg viewBox="0 0 16 16"><path d="M1.5 8.5l3 3 7-7M7.4 11.1l.9.9 6.2-6.2"/></svg>',
+  chevron: '<svg viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg>',
   close: '<svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg>',
   copilot: '<svg viewBox="0 0 16 16"><path d="M4 6.2C4 4.4 5.4 3 7.2 3h1.6C10.6 3 12 4.4 12 6.2v3.6c0 1.8-1.4 3.2-3.2 3.2H7.2C5.4 13 4 11.6 4 9.8z"/><path d="M2 8h2M12 8h2M6.5 7.5v1M9.5 7.5v1"/></svg>',
   merge: '<svg viewBox="0 0 16 16"><path d="M4.5 2v3c0 2.5 3.5 3 3.5 5.5V14M11.5 2v3c0 2.5-3.5 3-3.5 5.5M6 12.5l2 2 2-2"/></svg>',
@@ -78,6 +79,10 @@ const state = {
   selectedId: null,
   selectedSession: null,
   showDone: localStorage.getItem("showDone") === "true",
+  // Sessions whose forks are hidden in the list.
+  collapsedForks: new Set(JSON.parse(localStorage.getItem("collapsedForks") || "[]")),
+  // The rows of the list, in display order, with their nesting depth.
+  rows: [],
   project: startupAll ? "" : localStorage.getItem("project") || "",
   projectName: startupAll ? "" : localStorage.getItem("projectName") || "",
   searchSeq: 0,
@@ -384,6 +389,78 @@ function resumeHint(session) {
   return session.cwd ? t("footer.runFrom", { folder: session.cwd }) : "";
 }
 
+// Nests forked sessions under the session they were forked from. A session and its forks are
+// listed where the most recently updated of them belongs.
+function sessionRows(hits, expandAll = false) {
+  const byId = new Map(hits.map((hit) => [hit.id, hit]));
+  const parentOf = (hit) => (hit.forkedFrom && byId.has(hit.forkedFrom) ? hit.forkedFrom : null);
+  const isNested = (hit) => {
+    const seen = new Set([hit.id]);
+    for (let parent = parentOf(hit); parent; parent = parentOf(byId.get(parent))) {
+      if (seen.has(parent)) {
+        return false;
+      }
+      seen.add(parent);
+    }
+    return Boolean(parentOf(hit));
+  };
+  const forks = new Map();
+  const roots = [];
+  for (const hit of hits) {
+    if (isNested(hit)) {
+      forks.set(hit.forkedFrom, [...(forks.get(hit.forkedFrom) || []), hit]);
+    } else {
+      roots.push(hit);
+    }
+  }
+  const latest = new Map();
+  const latestOf = (hit) => {
+    if (!latest.has(hit.id)) {
+      latest.set(hit.id, (forks.get(hit.id) || []).map(latestOf).reduce((a, b) => (b > a ? b : a), hit.updatedAt || ""));
+    }
+    return latest.get(hit.id);
+  };
+  const byLatest = (list) =>
+    list
+      .map((hit, index) => ({ hit, index, latest: latestOf(hit) }))
+      .sort((a, b) => (a.latest < b.latest) - (a.latest > b.latest) || a.index - b.index)
+      .map(({ hit }) => hit);
+
+  const rows = [];
+  const add = (hit, depth) => {
+    const children = forks.get(hit.id) || [];
+    const expanded = expandAll || !state.collapsedForks.has(hit.id);
+    rows.push({ hit, depth, forkCount: children.length, expanded });
+    if (expanded) {
+      byLatest(children).forEach((child) => add(child, depth + 1));
+    }
+  };
+  byLatest(roots).forEach((hit) => add(hit, 0));
+  return rows;
+}
+
+function setForksExpanded(id, expanded) {
+  if (expanded === !state.collapsedForks.has(id)) {
+    return;
+  }
+  if (expanded) {
+    state.collapsedForks.delete(id);
+  } else {
+    state.collapsedForks.add(id);
+  }
+  localStorage.setItem("collapsedForks", JSON.stringify([...state.collapsedForks]));
+}
+
+// Expands the sessions a fork is nested under, so that it is listed.
+function revealFork(id) {
+  const byId = new Map(state.hits.map((hit) => [hit.id, hit]));
+  const seen = new Set();
+  for (let parent = byId.get(id)?.forkedFrom; parent && !seen.has(parent); parent = byId.get(parent)?.forkedFrom) {
+    seen.add(parent);
+    setForksExpanded(parent, true);
+  }
+}
+
 function renderList() {
   const terms = searchTerms();
   if (state.project && !terms.length && state.hits.length && !state.hits.some((hit) => hit.project.key === state.project)) {
@@ -398,8 +475,10 @@ function renderList() {
     state.selectedId = null;
   }
 
-  el.list.innerHTML = hits
-    .map((hit) => {
+  // While searching, matching forks stay visible.
+  state.rows = sessionRows(hits, terms.length > 0);
+  el.list.innerHTML = state.rows
+    .map(({ hit, depth, forkCount, expanded }) => {
       const meta = [];
       if (!state.project) {
         meta.push(`<span class="repo" dir="auto" title="${escapeHtml(hit.project.detail)}">${escapeHtml(hit.project.name)}</span>`);
@@ -426,10 +505,17 @@ function renderList() {
         "session-item",
         hit.id === state.selectedId ? "selected" : "",
         hit.done ? "done" : "",
-        hit.inUse ? "in-use" : ""
+        hit.inUse ? "in-use" : "",
+        depth ? "fork" : "",
+        forkCount ? "has-forks" : "",
+        forkCount && !expanded ? "collapsed" : ""
       ].join(" ");
-      return `<li class="${classes}" role="option" data-id="${hit.id}" aria-selected="${hit.id === state.selectedId}" title="${escapeHtml(hit.title)}">
-        <span class="bullet"></span>
+      const toggleLabel = escapeHtml(expanded ? t("list.hideForks") : t("list.showForks"));
+      const toggle = forkCount
+        ? `<button class="fork-toggle" type="button" tabindex="-1" data-toggle="${hit.id}" aria-expanded="${expanded}" title="${toggleLabel}" aria-label="${toggleLabel}">${icon("chevron")}</button>`
+        : "";
+      return `<li class="${classes}" role="option" data-id="${hit.id}" aria-selected="${hit.id === state.selectedId}" title="${escapeHtml(hit.title)}"${depth ? ` style="--depth: ${depth}"` : ""}>
+        <span class="bullet"></span>${toggle}
         <div>
           <div class="item-title" dir="auto">${highlight(hit.title, terms)}</div>
           ${snippet}
@@ -1149,13 +1235,27 @@ async function deleteSelected() {
 }
 
 function moveSelection(delta) {
-  const hits = visibleHits();
+  const hits = state.rows.map((row) => row.hit);
   if (!hits.length) {
     return;
   }
   const current = hits.findIndex((hit) => hit.id === state.selectedId);
   const next = current < 0 ? 0 : Math.max(0, Math.min(hits.length - 1, current + delta));
   selectSession(hits[next].id);
+}
+
+// Left/right arrows collapse and expand the forks of the selected session, like a tree.
+function toggleSelectedForks(expand) {
+  const row = state.rows.find(({ hit }) => hit.id === state.selectedId);
+  if (!row) {
+    return;
+  }
+  if (row.forkCount && row.expanded !== expand) {
+    setForksExpanded(row.hit.id, expand);
+    renderList();
+  } else if (!expand && row.depth) {
+    selectSession(row.hit.forkedFrom);
+  }
 }
 
 function setupSplitter() {
@@ -1201,6 +1301,12 @@ function bindEvents() {
     el.search.focus();
   });
   el.list.addEventListener("click", (event) => {
+    const toggle = event.target.closest(".fork-toggle");
+    if (toggle) {
+      setForksExpanded(toggle.dataset.toggle, toggle.getAttribute("aria-expanded") !== "true");
+      renderList();
+      return;
+    }
     const item = event.target.closest(".session-item");
     if (item) {
       selectSession(item.dataset.id, { focusList: true });
@@ -1210,6 +1316,9 @@ function bindEvents() {
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       moveSelection(event.key === "ArrowDown" ? 1 : -1);
+    } else if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+      event.preventDefault();
+      toggleSelectedForks((event.key === "ArrowRight") === (i18n.dir !== "rtl"));
     } else if (event.key === "Delete") {
       openDeleteDialog();
     }
@@ -1327,6 +1436,7 @@ async function revealSession({ id, query = "" } = {}) {
   if (hit && state.project && hit.project.key !== state.project) {
     setProject("");
   }
+  revealFork(id);
   renderList();
   await selectSession(id, { focusList: true });
 }

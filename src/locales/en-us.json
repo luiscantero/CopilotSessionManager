@@ -22,6 +22,8 @@
   "list.loadFailed": "Unable to load sessions.",
   "list.noMatches": "No sessions match your filter.",
   "list.empty": "No sessions found.",
+  "list.showForks": "Show forks",
+  "list.hideForks": "Hide forks",
   "badge.inUse": "In use",
   "badge.vscodeChat": "VS Code chat",
   "badge.protected": "Protected",

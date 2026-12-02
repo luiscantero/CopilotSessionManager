@@ -27,6 +27,8 @@ export interface SessionSummary {
   resumeCommand?: string | null;
   /** ID under which VS Code's agent host knows a Copilot CLI session, when it differs. */
   vscodeSessionId?: string;
+  /** Copilot CLI session this one was forked from, when that session is listed too. */
+  forkedFrom?: string;
 }
 
 export interface SearchHit extends SessionSummary {

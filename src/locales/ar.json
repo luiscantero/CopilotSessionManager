@@ -22,6 +22,8 @@
   "list.loadFailed": "يتعذر تحميل الجلسات.",
   "list.noMatches": "لا توجد جلسات تطابق عامل التصفية.",
   "list.empty": "لم يتم العثور على جلسات.",
+  "list.showForks": "إظهار التفرعات",
+  "list.hideForks": "إخفاء التفرعات",
   "badge.inUse": "قيد الاستخدام",
   "badge.vscodeChat": "دردشة VS Code",
   "badge.protected": "محمية",

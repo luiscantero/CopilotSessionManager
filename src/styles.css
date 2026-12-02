@@ -268,11 +268,12 @@ svg {
 }
 
 .session-item {
+  position: relative;
   display: grid;
   grid-template-columns: 14px minmax(0, 1fr);
   gap: 6px;
   padding-block: 6px;
-  padding-inline: 16px 12px;
+  padding-inline: calc(16px + var(--depth, 0) * 18px) 12px;
   cursor: pointer;
 }
 
@@ -305,6 +306,58 @@ svg {
   margin: 6px 0 0;
   margin-inline-start: 1px;
   background: var(--accent);
+}
+
+/* Forks hang off the session they were forked from, like in VS Code's sessions view. */
+.session-item.fork::before {
+  position: absolute;
+  top: 0;
+  inset-inline-start: calc(16px + (var(--depth) - 1) * 18px + 5px);
+  width: 9px;
+  height: 15px;
+  border-bottom: 1px solid var(--fg-dim);
+  border-inline-start: 1px solid var(--fg-dim);
+  opacity: 0.6;
+  content: "";
+}
+
+.fork-toggle {
+  position: absolute;
+  top: 3px;
+  inset-inline-start: calc(16px + var(--depth, 0) * 18px - 3px);
+  display: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+
+.fork-toggle:hover {
+  background: rgba(90, 93, 94, 0.31);
+  color: var(--fg);
+}
+
+.session-item.has-forks:hover .fork-toggle,
+.session-item.collapsed .fork-toggle {
+  display: grid;
+}
+
+.session-item.has-forks:hover .bullet,
+.session-item.collapsed .bullet {
+  visibility: hidden;
+}
+
+.session-item.collapsed .fork-toggle svg {
+  transform: rotate(-90deg);
+}
+
+[dir="rtl"] .session-item.collapsed .fork-toggle svg {
+  transform: rotate(90deg);
 }
 
 .session-item.done .item-title {

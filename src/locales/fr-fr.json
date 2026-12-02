@@ -22,6 +22,8 @@
   "list.loadFailed": "Impossible de charger les sessions.",
   "list.noMatches": "Aucune session ne correspond à votre filtre.",
   "list.empty": "Aucune session trouvée.",
+  "list.showForks": "Afficher les forks",
+  "list.hideForks": "Masquer les forks",
   "badge.inUse": "En cours d'utilisation",
   "badge.vscodeChat": "Conversation VS Code",
   "badge.protected": "Protégée",

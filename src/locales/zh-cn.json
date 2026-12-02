@@ -22,6 +22,8 @@
   "list.loadFailed": "无法加载会话。",
   "list.noMatches": "没有与筛选条件匹配的会话。",
   "list.empty": "未找到会话。",
+  "list.showForks": "显示分支会话",
+  "list.hideForks": "隐藏分支会话",
   "badge.inUse": "使用中",
   "badge.vscodeChat": "VS Code 聊天",
   "badge.protected": "受保护",

@@ -22,6 +22,8 @@
   "list.loadFailed": "Não foi possível carregar as sessões.",
   "list.noMatches": "Nenhuma sessão corresponde ao seu filtro.",
   "list.empty": "Nenhuma sessão encontrada.",
+  "list.showForks": "Mostrar bifurcações",
+  "list.hideForks": "Ocultar bifurcações",
   "badge.inUse": "Em uso",
   "badge.vscodeChat": "Chat do VS Code",
   "badge.protected": "Protegida",

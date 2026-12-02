@@ -2,7 +2,7 @@
   "name": "copilot-session-manager",
   "displayName": "Session Manager for GitHub Copilot",
   "description": "Search, resume and clean up your GitHub Copilot CLI sessions and VS Code chats. Full-text, local and fast.",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "publisher": "luiscantero",
   "license": "MIT",
   "icon": "icon.png",

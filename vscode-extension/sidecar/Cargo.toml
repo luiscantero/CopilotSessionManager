@@ -1,6 +1,6 @@
 [package]
 name = "copilot-session-manager-sidecar"
-version = "0.7.1"
+version = "0.7.2"
 description = "JSON stdio backend of the Session Manager for GitHub Copilot VS Code extension"
 edition = "2021"
 publish = false
